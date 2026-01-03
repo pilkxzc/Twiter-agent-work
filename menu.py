@@ -409,10 +409,24 @@ def browser_register_account():
     print_header("Браузерна реєстрація/логін")
     username = prompt("логін акаунта (без @)")
     proxy_name = choose_proxy_name()
-    proxy = proxy_mgr.get(proxy_name) if proxy_name else None
-    if proxy_name and not proxy:
-        print("Проксі не знайдено")
-        return
+    resolved_name = None
+    if proxy_name:
+        if proxy_name in proxy_mgr.proxies:
+            resolved_name = proxy_name
+        elif f"{proxy_name}." in proxy_mgr.proxies:  # поблажка, якщо ввели без крапки
+            resolved_name = f"{proxy_name}."
+        else:
+            print("Проксі не знайдено")
+            return
+    proxy = proxy_mgr.proxies.get(resolved_name) if resolved_name else None
+
+    if proxy:
+        print("Швидка перевірка проксі...")
+        ok, reason = asyncio.run(proxy_mgr.validate(proxy))
+        if not ok:
+            print(f"Проксі недоступний: {reason}")
+            if not prompt_bool("Продовжити запуск браузера незважаючи на помилку?", False):
+                return
 
     profile_path = Path("orchestrator/profiles") / username
     acc = AccountRecord(
