@@ -13,11 +13,20 @@ from orchestrator.config import TASKS_DIR
 
 account_mgr = AccountManager()
 proxy_mgr = ProxyManager()
+STATE = {"headless": True, "max_concurrent": 5}
 
 
 def prompt(msg: str, default: Optional[str] = None) -> str:
     val = input(f"{msg}{f' [{default}]' if default else ''}: ").strip()
     return val or (default or "")
+
+
+def prompt_bool(msg: str, default: bool = True) -> bool:
+    dv = "y" if default else "n"
+    val = input(f"{msg} (y/n) [{dv}]: ").strip().lower()
+    if not val:
+        return default
+    return val.startswith("y")
 
 
 def print_header(title: str):
@@ -127,8 +136,16 @@ def validate_proxies():
 
 
 def run_tasks():
+    headless = prompt_bool("Headless Chrome?", STATE["headless"])
+    max_conc = prompt("Max concurrent", str(STATE["max_concurrent"]))
+    try:
+        max_conc_int = max(1, int(max_conc))
+    except ValueError:
+        max_conc_int = STATE["max_concurrent"]
+    STATE["headless"], STATE["max_concurrent"] = headless, max_conc_int
+
     async def _run():
-        engine = TaskEngine(account_mgr, proxy_mgr)
+        engine = TaskEngine(account_mgr, proxy_mgr, headless=headless, max_concurrent=max_conc_int)
         engine.load_tasks()
         await engine.run()
     asyncio.run(_run())
@@ -137,21 +154,24 @@ def run_tasks():
 def menu_loop():
     actions = {
         "1": ("List accounts", list_accounts),
-        "2": ("Add account", add_account),
-        "3": ("Sync accounts to core", sync_accounts_to_core),
+        "2": ("Add/Update account", add_account),
+        "3": ("Sync accounts -> core", sync_accounts_to_core),
         "4": ("List proxies", list_proxies),
         "5": ("Add proxy", add_proxy),
         "6": ("Validate proxies", validate_proxies),
         "7": ("List tasks", list_tasks),
         "8": ("Add view task", add_view_task),
         "9": ("Run tasks", run_tasks),
+        "c": ("Toggle headless (current: {headless})", lambda: toggle_headless()),
         "0": ("Exit", lambda: sys.exit(0)),
     }
 
     while True:
         print_header("Twitter Automation Menu (root)")
+        print(f" headless={STATE['headless']} | max_concurrent={STATE['max_concurrent']}")
         for k, (label, _) in actions.items():
-            print(f" {k}. {label}")
+            label_fmt = label.format(headless=STATE['headless']) if "{headless}" in label else label
+            print(f" {k}. {label_fmt}")
         choice = input("Select option: ").strip()
         if choice in actions:
             try:
@@ -162,6 +182,11 @@ def menu_loop():
                 print(f"Error: {exc}")
         else:
             print("Unknown option")
+
+
+def toggle_headless():
+    STATE["headless"] = not STATE["headless"]
+    print(f"headless set to {STATE['headless']}")
 
 
 if __name__ == "__main__":
