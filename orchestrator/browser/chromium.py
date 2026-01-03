@@ -41,7 +41,8 @@ class BrowserView:
         if not parsed.username or not parsed.password:
             return None  # no auth, let Chrome handle via proxy-server flag
 
-        ext_dir = Path("orchestrator/runtime/proxy_exts") / proxy.name
+        safe_name = proxy.name.rstrip(". ").replace(":", "_").replace("/", "_").replace("\\", "_") or "proxy"
+        ext_dir = (Path("orchestrator/runtime/proxy_exts") / safe_name).resolve()
         ext_dir.mkdir(parents=True, exist_ok=True)
 
         manifest = {
@@ -103,15 +104,23 @@ chrome.webRequest.onAuthRequired.addListener(
         opts.add_argument("--no-sandbox")
         opts.add_argument(f"--user-agent={self.account.user_agent}")
 
-        profile_dir = Path(self.account.profile_path or Path.cwd() / "profiles" / self.account.username)
+        profile_dir = Path(self.account.profile_path or Path.cwd() / "profiles" / self.account.username).resolve()
         profile_dir.mkdir(parents=True, exist_ok=True)
         opts.add_argument(f"--user-data-dir={profile_dir}")
 
         if self.proxy:
+            parsed = urlparse(self.proxy.url)
+            proxy_target = None
+            if parsed.hostname and parsed.port:
+                scheme = parsed.scheme or "http"
+                proxy_target = f"{scheme}://{parsed.hostname}:{parsed.port}"
+
             ext_dir = self._build_proxy_extension(self.proxy)
             if ext_dir:
                 opts.add_argument(f"--load-extension={ext_dir}")
                 opts.add_argument(f"--disable-extensions-except={ext_dir}")
+            if proxy_target:
+                opts.add_argument(f"--proxy-server={proxy_target}")
             else:
                 opts.add_argument(f"--proxy-server={self.proxy.url}")
         return opts
