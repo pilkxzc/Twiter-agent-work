@@ -99,7 +99,6 @@ chrome.webRequest.onAuthRequired.addListener(
         opts = Options()
         if self.headless:
             opts.add_argument("--headless=new")
-        opts.add_argument("--disable-gpu")
         opts.add_argument("--disable-dev-shm-usage")
         opts.add_argument("--no-sandbox")
         opts.add_argument(f"--user-agent={self.account.user_agent}")
@@ -124,15 +123,12 @@ chrome.webRequest.onAuthRequired.addListener(
             else:
                 opts.add_argument(f"--proxy-server={self.proxy.url}")
 
-        # Stealth: hide automation flags
+        # Minimal stealth: hide automation flag and set language
         opts.add_experimental_option("excludeSwitches", ["enable-automation"])
         opts.add_experimental_option("useAutomationExtension", False)
         opts.add_argument("--disable-blink-features=AutomationControlled")
         opts.add_argument("--start-maximized")
         opts.add_argument("--lang=en-US,en")
-        opts.add_argument("--no-first-run")
-        opts.add_argument("--disable-infobars")
-        opts.add_argument("--disable-features=IsolateOrigins,site-per-process")
         opts.add_experimental_option("prefs", {"intl.accept_languages": "en-US,en"})
         return opts
 

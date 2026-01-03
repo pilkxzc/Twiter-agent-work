@@ -1,2 +1,3 @@
-2026/01/03-08:58:35.036 388c Creating DB C:\Users\gerbe\Desktop\Twiter-agent-work\orchestrator\profiles\ffzumabk\Default\Extension State since it was missing.
-2026/01/03-08:58:35.050 388c Reusing MANIFEST C:\Users\gerbe\Desktop\Twiter-agent-work\orchestrator\profiles\ffzumabk\Default\Extension State/MANIFEST-000001
+2026/01/03-09:04:44.660 2d70 Reusing MANIFEST C:\Users\gerbe\Desktop\Twiter-agent-work\orchestrator\profiles\ffzumabk\Default\Extension State/MANIFEST-000001
+2026/01/03-09:04:44.660 2d70 Recovering log #3
+2026/01/03-09:04:44.661 2d70 Reusing old log C:\Users\gerbe\Desktop\Twiter-agent-work\orchestrator\profiles\ffzumabk\Default\Extension State/000003.log 

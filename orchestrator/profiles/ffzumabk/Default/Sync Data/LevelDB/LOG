@@ -1,2 +1,3 @@
-2026/01/03-08:58:34.839 2b04 Creating DB C:\Users\gerbe\Desktop\Twiter-agent-work\orchestrator\profiles\ffzumabk\Default\Sync Data\LevelDB since it was missing.
-2026/01/03-08:58:34.851 2b04 Reusing MANIFEST C:\Users\gerbe\Desktop\Twiter-agent-work\orchestrator\profiles\ffzumabk\Default\Sync Data\LevelDB/MANIFEST-000001
+2026/01/03-09:04:44.452 39fc Reusing MANIFEST C:\Users\gerbe\Desktop\Twiter-agent-work\orchestrator\profiles\ffzumabk\Default\Sync Data\LevelDB/MANIFEST-000001
+2026/01/03-09:04:44.456 39fc Recovering log #3
+2026/01/03-09:04:44.456 39fc Reusing old log C:\Users\gerbe\Desktop\Twiter-agent-work\orchestrator\profiles\ffzumabk\Default\Sync Data\LevelDB/000003.log 
