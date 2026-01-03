@@ -1,110 +1,80 @@
-# Twitter/X Profile Monitor
+# Twitter dual-mode automation
 
-Легкий та потужний інструмент для постійного моніторингу профілів Twitter/X на нові пости.
+Dual-mode system: lightweight API actions reuse the existing core (`twscrape`), while view inflation and presence simulation run only through Chrome/Chromium.
 
-## 🚀 Швидкий старт
+## Modes
+- API/lightweight: like and retweet through the current core (no browser). Uses legacy sqlite only as a cache; JSON is the source of truth.
+- Browser: views only. Real Chrome profile per account, proxy isolated per profile, headless or visible.
 
-### 1. Встановлення залежностей
-
-```bash
-pip install -r requirements.txt
+## Layout
+```
+GOmain/
+	twscrape/                 # existing core (keep as-is)
+	orchestrator/
+		models.py               # shared dataclasses for accounts/proxies/tasks
+		account_manager.py      # JSON-backed accounts + legacy pool export
+		proxy_manager.py        # JSON-backed proxies and validation
+		core_adapter.py         # calls into twscrape for like/retweet
+		task_engine.py          # file-queue scheduler
+		browser/
+			chromium.py           # Chrome view runner (per-profile, per-proxy)
+	orchestrator/data/
+		accounts/*.json         # account records
+		proxies/*.json          # proxy records
+		tasks/*.json            # queued tasks
+	orchestrator/runtime/     # ephemeral sqlite for the core if needed
 ```
 
-### 2. Додавання акаунту
-
-```bash
-python quick_add_account.py
+## Data files (JSON only)
+- Account (`orchestrator/data/accounts/alice.json`)
+```json
+{
+	"username": "alice",
+	"cookies": "auth_token=...; ct0=...",
+	"user_agent": "Mozilla/5.0 ...",
+	"proxy": "proxy-alice",
+	"profile_path": "orchestrator/profiles/alice",
+	"status": "active"
+}
+```
+- Proxy (`orchestrator/data/proxies/proxy-alice.json`)
+```json
+{
+	"name": "proxy-alice",
+	"url": "http://user:pass@1.2.3.4:8000",
+	"kind": "http"
+}
+```
+- Task (`orchestrator/data/tasks/view-demo.json`)
+```json
+{
+	"id": "view-demo",
+	"type": "view",
+	"target": "https://x.com/user/status/123",
+	"account": "alice",
+	"view_seconds": 14,
+	"scrolls": 3,
+	"scroll_pause": 2.5
+}
 ```
 
-Введіть:
-- Username
-- auth_token (з cookies браузера)
-- ct0 (опціонально)
+## Running
+1) Install deps: `pip install -r requirements.txt` (Chrome/Chromium must be present on the host).
+2) Add account cookies: `python quick_add_account.py` (stores into legacy sqlite; mirror to JSON as shown above for orchestration).
+3) Validate account-only API access: `python quick_check.py`.
+4) Run tasks from files (example):
+```python
+import asyncio
+from orchestrator import AccountManager, ProxyManager, TaskEngine
 
-### 3. Перевірка акаунту
-
-```bash
-python quick_check.py
+account_mgr = AccountManager()
+proxy_mgr = ProxyManager()
+engine = TaskEngine(account_mgr, proxy_mgr, headless=True, max_concurrent=3)
+engine.load_tasks()  # reads orchestrator/data/tasks/*.json
+asyncio.run(engine.run())
 ```
 
-### 4. Запуск моніторингу
-
-```bash
-python monitor_profile.py @username
-```
-
-## 📊 Функції
-
-- ⏰ **Постійний моніторинг** - перевіряє профіль кожні N секунд
-- 🆕 **Автоматичне виявлення** нових постів
-- 💾 **Повне збереження даних** кожного поста в JSON
-- 📁 **Організована структура** файлів
-- 🔄 **Відновлення після перезапуску** - не дублює дані
-- 📱 **Підтримка всіх типів контенту** - текст, медіа, опитування
-
-## 🎯 Приклад використання
-
-```bash
-# Моніторинг Ілона Маска з перевіркою кожні 30 секунд
-python monitor_profile.py elonmusk
-
-# При запуску буде запитано інтервал перевірки
-⏱️  Check interval in seconds (default 60): 30
-```
-
-## 📁 Структура даних
-
-```
-monitor_username/
-├── seen_tweets.json              # Відстежені пости
-├── tweet_20241225_143022_123.json  # Повні дані поста
-├── tweet_20241225_143155_124.json
-└── ...
-```
-
-Кожен JSON файл містить:
-- Повний текст поста
-- Всі метрики (лайки, репости, коментарі)
-- Медіа файли (фото, відео, GIF)
-- Дані користувача
-- Хештеги, згадки, посилання
-- Геолокацію (якщо є)
-
-## ⚙️ Налаштування
-
-- **Мінімальний інтервал**: 10 секунд
-- **Рекомендований інтервал**: 30-120 секунд
-- **Автоматичне збереження** всіх даних
-
-## 🛑 Зупинка
-
-Натисніть `Ctrl+C` для зупинки моніторингу.
-
-## 📋 Команди
-
-| Команда | Опис |
-|---------|------|
-| `python quick_add_account.py` | Додати Twitter акаунт |
-| `python quick_check.py` | Перевірити роботу акаунту |
-| `python monitor_profile.py @username` | Почати моніторинг |
-
-## ⚠️ Важливо
-
-- Використовуйте відповідально
-- Не встановлюйте занадто короткі інтервали (мінімум 10 сек)
-- Один акаунт може моніторити кілька профілів по черзі
-
-## 🔧 Вирішення проблем
-
-### "No accounts available"
-```bash
-python quick_add_account.py
-```
-
-### "API test failed"
-- Перевірте cookies
-- Можливо потрібно оновити auth_token
-
-### "Rate limit exceeded"
-- Збільште інтервал перевірки
-- Зачекайте 15 хвилин
+## Notes
+- No databases are required for orchestration; sqlite is used only as an adapter for the existing core when running API-mode actions.
+- One account equals one proxy. Each account gets its own Chrome profile directory under `orchestrator/profiles/`.
+- Browser mode is only for view tasks; do not route views through the API core.
