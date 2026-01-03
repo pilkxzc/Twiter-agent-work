@@ -436,7 +436,11 @@ def browser_register_account():
 
     if proxy:
         print("Швидка перевірка проксі...")
-        ok, reason = asyncio.run(proxy_mgr.validate(proxy))
+        try:
+            ok, reason = asyncio.run(proxy_mgr.validate(proxy))
+        except Exception as exc:
+            print(f"Помилка перевірки проксі: {exc}")
+            ok, reason = False, str(exc)
         if not ok:
             print(f"Проксі недоступний: {reason}")
             if not prompt_bool("Продовжити запуск браузера незважаючи на помилку?", False):
