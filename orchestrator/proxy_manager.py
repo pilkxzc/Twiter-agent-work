@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import httpx
+import asyncio
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 from .config import PROXIES_DIR
 from .models import ProxyRecord
@@ -34,17 +35,25 @@ class ProxyManager:
             return self.proxies[name_or_url]
         return ProxyRecord(name=name_or_url, url=name_or_url)
 
-    async def validate(self, proxy: ProxyRecord, timeout: float = 5.0) -> bool:
-        url = "https://httpbin.org/ip"
+    async def validate(self, proxy: ProxyRecord, timeout: float = 6.0, url: str = "http://httpbin.org/ip") -> Tuple[bool, str]:
+        """Перевірка проксі з поверненням причини помилки."""
         try:
             async with httpx.AsyncClient(proxies=proxy.url, timeout=timeout, verify=False) as client:
                 rep = await client.get(url)
-                return rep.status_code == 200
-        except Exception:
-            return False
+                if rep.status_code == 200:
+                    return True, "OK"
+                return False, f"HTTP {rep.status_code}"
+        except Exception as exc:
+            return False, str(exc)
 
-    async def validate_all(self) -> dict:
-        results = {}
-        for name, proxy in self.proxies.items():
-            results[name] = await self.validate(proxy)
+    async def validate_all(self, concurrency: int = 25, timeout: float = 6.0, url: str = "http://httpbin.org/ip") -> dict:
+        results: dict[str, Tuple[bool, str]] = {}
+        sem = asyncio.Semaphore(concurrency)
+
+        async def _one(name: str, proxy: ProxyRecord):
+            async with sem:
+                ok, reason = await self.validate(proxy, timeout=timeout, url=url)
+                results[name] = (ok, reason)
+
+        await asyncio.gather(*[_one(n, p) for n, p in self.proxies.items()])
         return results

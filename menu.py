@@ -77,8 +77,8 @@ def list_proxies():
 def add_proxy():
     print_header("Додати/оновити проксі")
     name = prompt("назва проксі")
-    url = prompt("url проксі (http(s)/socks5)")
-    record = ProxyRecord(name=name, url=url)
+    raw = prompt("url або формат ip:port:login:pass")
+    url = normalize_proxy(raw)
     path = proxy_mgr.proxies_dir / f"{name}.json"
     path.write_text(json.dumps({"name": name, "url": url, "kind": "http"}, indent=2))
     proxy_mgr.load()
@@ -118,9 +118,11 @@ def import_proxies_bulk():
         for idx, line in enumerate(lines, start=1):
             parts = line.split()
             if len(parts) == 1:
-                name, url = f"proxy-{idx}", parts[0]
+                raw = parts[0]
+                name = f"proxy-{idx}"
             else:
-                name, url = parts[0], parts[1]
+                name, raw = parts[0], parts[1]
+            url = normalize_proxy(raw)
             (proxy_mgr.proxies_dir / f"{name}.json").write_text(
                 json.dumps({"name": name, "url": url, "kind": "http"}, indent=2)
             )
@@ -172,6 +174,25 @@ def delete_proxy():
     print(f"Видалено: {removed}")
 
 
+def normalize_proxy(raw: str) -> str:
+    """Підтримка форматів:
+    - повний url (http://user:pass@ip:port)
+    - ip:port:login:pass
+    - ip:port (без логіна/пароля)
+    """
+    raw = raw.strip()
+    if raw.startswith("http://") or raw.startswith("https://") or raw.startswith("socks"):
+        return raw
+    parts = raw.split(":")
+    if len(parts) == 4:
+        ip, port, login, pwd = parts
+        return f"http://{login}:{pwd}@{ip}:{port}"
+    if len(parts) == 2:
+        ip, port = parts
+        return f"http://{ip}:{port}"
+    return raw
+
+
 def list_tasks():
     if not TASKS_DIR.exists():
         print("Каталог tasks ще не створений.")
@@ -218,9 +239,88 @@ def validate_proxies():
     async def _validate():
         proxy_mgr.load()
         results = await proxy_mgr.validate_all()
-        for name, ok in results.items():
-            print(f"- {name}: {'OK' if ok else 'FAIL'}")
+        ok_count = sum(1 for _, (ok, _) in results.items() if ok)
+        fail_count = len(results) - ok_count
+        for name, (ok, reason) in results.items():
+            status = "OK" if ok else f"FAIL ({reason})"
+            print(f"- {name}: {status}")
+        print(f"Успішно: {ok_count} | Помилки: {fail_count}")
     asyncio.run(_validate())
+
+
+def test_accounts():
+    """Проста перевірка акаунтів через API core."""
+    async def _run():
+        pool = await account_mgr.ensure_accounts_ready()
+        from GOmain.twscrape import API  # lazy import
+
+        api = API(pool=pool)
+        accounts = await api.pool.accounts_info()
+        active = [a for a in accounts if a.get("active")]
+        if not active:
+            print("Немає активних акаунтів")
+            return
+        try:
+            user = await api.user_by_login("elonmusk")
+            if user:
+                print("API OK: отримано дані про @elonmusk")
+            else:
+                print("API відповів без помилки, але користувача не повернув")
+        except Exception as exc:
+            print(f"Помилка API: {exc}")
+    asyncio.run(_run())
+
+
+def test_tasks():
+    """Валідація tasks JSON."""
+    if not TASKS_DIR.exists():
+        print("Каталог tasks відсутній.")
+        return
+    errors = 0
+    for path in TASKS_DIR.glob("*.json"):
+        try:
+            data = json.loads(path.read_text())
+            if "type" not in data or "target" not in data:
+                raise ValueError("відсутні поля type/target")
+            if data.get("type") not in {"view", "like", "retweet"}:
+                raise ValueError("невідомий type")
+        except Exception as exc:
+            errors += 1
+            print(f"{path.name}: помилка -> {exc}")
+    if errors == 0:
+        print("Усі tasks валідні")
+
+
+def tests_menu():
+    actions = {
+        "1": ("Тест акаунтів (API)", test_accounts),
+        "2": ("Перевірка проксі", validate_proxies),
+        "3": ("Перевірка tasks JSON", test_tasks),
+        "a": ("Запустити всі тести", run_all_tests),
+        "0": ("Назад", lambda: None),
+    }
+
+    while True:
+        print_header("Тести")
+        for k, (label, _) in actions.items():
+            print(f" {k}. {label}")
+        choice = input("Обрати тест: ").strip()
+        if choice == "0":
+            return
+        if choice in actions:
+            try:
+                actions[choice][1]()
+            except Exception as exc:
+                print(f"Помилка тесту: {exc}")
+        else:
+            print("Невідома опція")
+
+
+def run_all_tests():
+    print("Запуск всіх тестів...")
+    test_accounts()
+    validate_proxies()
+    test_tasks()
 
 
 def run_tasks():
@@ -253,6 +353,7 @@ def menu_loop():
         "t": ("Список задач", list_tasks),
         "v": ("Додати задачу view", add_view_task),
         "r": ("Запустити задачі", run_tasks),
+        "x": ("Тести", tests_menu),
         "c": ("Перемкнути headless (поточний: {headless})", lambda: toggle_headless()),
         "0": ("Вихід", lambda: sys.exit(0)),
     }
@@ -263,7 +364,7 @@ def menu_loop():
         for k, (label, _) in actions.items():
             label_fmt = label.format(headless=STATE['headless']) if "{headless}" in label else label
             print(f" {k}. {label_fmt}")
-        choice = input("Select option: ").strip()
+        choice = input("Оберіть пункт: ").strip()
         if choice in actions:
             try:
                 actions[choice][1]()
