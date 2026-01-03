@@ -89,3 +89,25 @@ class BrowserView:
     def view_once(self, url: str, view_seconds: int, scrolls: int, scroll_pause: float):
         with self as browser:
             browser.view(url=url, view_seconds=view_seconds, scrolls=scrolls, scroll_pause=scroll_pause)
+
+    def export_auth(self):
+        """Повертає (cookies_str, cookie_map, user_agent) для поточної сесії X/Twitter."""
+        if not self.driver:
+            raise RuntimeError("Browser not started.")
+
+        cookies = {c.get("name"): c.get("value") for c in self.driver.get_cookies()}
+        ua = self.driver.execute_script("return navigator.userAgent;")
+
+        # побудуємо пріоритетний cookie string (auth_token + ct0, якщо є)
+        parts = []
+        if cookies.get("auth_token"):
+            parts.append(f"auth_token={cookies['auth_token']}")
+        if cookies.get("ct0"):
+            parts.append(f"ct0={cookies['ct0']}")
+        # додамо інші для сумісності
+        for k, v in cookies.items():
+            if k in {"auth_token", "ct0"}:
+                continue
+            parts.append(f"{k}={v}")
+        cookies_str = "; ".join(parts)
+        return cookies_str, cookies, ua

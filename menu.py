@@ -11,6 +11,7 @@ from typing import Optional
 from orchestrator import AccountManager, ProxyManager, TaskEngine
 from orchestrator.models import AccountRecord, ProxyRecord, TaskRecord
 from orchestrator.config import TASKS_DIR
+from orchestrator.browser import BrowserView
 
 account_mgr = AccountManager()
 proxy_mgr = ProxyManager()
@@ -363,6 +364,7 @@ def menu_loop():
         "t": ("Список задач", list_tasks),
         "v": ("Додати задачу view", add_view_task),
         "r": ("Запустити задачі", run_tasks),
+        "b": ("Зареєструвати/залишити сесію через браузер", browser_register_account),
         "x": ("Тести", tests_menu),
         "c": ("Перемкнути headless (поточний: {headless})", lambda: toggle_headless()),
         "0": ("Вихід", lambda: sys.exit(0)),
@@ -389,6 +391,53 @@ def menu_loop():
 def toggle_headless():
     STATE["headless"] = not STATE["headless"]
     print(f"headless = {STATE['headless']}")
+
+
+def choose_proxy_name() -> Optional[str]:
+    proxy_mgr.load()
+    if not proxy_mgr.proxies:
+        print("Проксі відсутні. Спочатку додайте (пункт 5 або 6).")
+        return None
+    print("Доступні проксі:")
+    for name in sorted(proxy_mgr.proxies.keys()):
+        print(f" - {name}")
+    return prompt("назва проксі для акаунта")
+
+
+def browser_register_account():
+    """Відкриває Chrome з проксі, дає увійти вручну, збирає cookies/UA і зберігає акаунт."""
+    print_header("Браузерна реєстрація/логін")
+    username = prompt("логін акаунта (без @)")
+    proxy_name = choose_proxy_name()
+    proxy = proxy_mgr.get(proxy_name) if proxy_name else None
+    if proxy_name and not proxy:
+        print("Проксі не знайдено")
+        return
+
+    profile_path = Path("orchestrator/profiles") / username
+    acc = AccountRecord(
+        username=username,
+        cookies="",
+        user_agent="Mozilla/5.0",
+        proxy=proxy_name,
+        profile_path=profile_path,
+        status="active",
+    )
+
+    print("Відкриваємо Chrome. Увійдіть у X/Twitter вручну, потім поверніться і натисніть Enter для збереження куків.")
+    with BrowserView(account=acc, proxy=proxy, headless=False, use_undetected=True) as b:
+        b.driver.get("https://x.com/login")
+        input("Після входу натисніть Enter, щоб зберегти cookies...")
+        cookies_str, cookies_map, ua = b.export_auth()
+
+    if "auth_token" not in cookies_map:
+        print("Не знайдено auth_token у cookies. Переконайтеся, що ви ввійшли в акаунт.")
+        return
+
+    acc.cookies = cookies_str
+    acc.user_agent = ua
+    account_mgr.upsert_account(acc)
+    print(f"Акаунт {username} збережено. proxy={proxy_name}, UA зчитано.")
 
 
 if __name__ == "__main__":
