@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 import sys
 import json
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 from orchestrator import AccountManager, ProxyManager, TaskEngine
 from orchestrator.models import AccountRecord, ProxyRecord, TaskRecord
 from orchestrator.config import TASKS_DIR
 from orchestrator.browser import BrowserView
+from GOmain.twscrape.imap import imap_login, imap_get_email_code, EmailLoginError, EmailCodeTimeoutError
 
 account_mgr = AccountManager()
 proxy_mgr = ProxyManager()
@@ -192,6 +194,16 @@ def normalize_proxy(raw: str) -> str:
         ip, port = parts
         return f"http://{ip}:{port}"
     return raw
+
+
+def parse_email_creds(raw: str) -> Tuple[Optional[str], Optional[str]]:
+    raw = raw.strip()
+    if not raw:
+        return None, None
+    if ":" not in raw:
+        return raw, None
+    email, pwd = raw.split(":", 1)
+    return email.strip(), pwd.strip()
 
 
 def list_tasks():
@@ -408,6 +420,8 @@ def browser_register_account():
     """Відкриває Chrome з проксі, дає увійти вручну, збирає cookies/UA і зберігає акаунт."""
     print_header("Браузерна реєстрація/логін")
     username = prompt("логін акаунта (без @)")
+    email_raw = prompt("email:пароль для коду (необов'язково)", "")
+    email_addr, email_pwd = parse_email_creds(email_raw)
     proxy_name = choose_proxy_name()
     resolved_name = None
     if proxy_name:
@@ -438,10 +452,37 @@ def browser_register_account():
         status="active",
     )
 
+    imap_client = None
+    min_time = datetime.now(timezone.utc)
+    if email_addr and email_pwd:
+        try:
+            imap_client = asyncio.run(imap_login(email_addr, email_pwd))
+            print(f"IMAP підключено, слухаємо коди для {email_addr}...")
+        except EmailLoginError:
+            print("Не вдалося увійти в пошту (перевірте логін/пароль). Продовжуємо без автокоду.")
+            imap_client = None
+
     print("Відкриваємо Chrome. Увійдіть у X/Twitter вручну, потім поверніться і натисніть Enter для збереження куків.")
     with BrowserView(account=acc, proxy=proxy, headless=False, use_undetected=True) as b:
         b.driver.get("https://x.com/login")
+        if imap_client:
+            print("Коли X попросить код, натисніть Enter — спробуємо зчитати його з пошти.")
         input("Після входу натисніть Enter, щоб зберегти cookies...")
+
+        email_code = None
+        if imap_client:
+            try:
+                email_code = asyncio.run(imap_get_email_code(imap_client, email_addr, min_t=min_time))
+                print(f"Код з пошти: {email_code}")
+            except EmailCodeTimeoutError:
+                print("Час очікування коду вичерпано.")
+            except Exception as exc:
+                print(f"Не вдалося отримати код з пошти: {exc}")
+            try:
+                imap_client.logout()
+            except Exception:
+                pass
+
         cookies_str, cookies_map, ua = b.export_auth()
 
     if "auth_token" not in cookies_map:
@@ -450,6 +491,13 @@ def browser_register_account():
 
     acc.cookies = cookies_str
     acc.user_agent = ua
+    if email_addr:
+        acc.meta["email"] = email_addr
+    if email_pwd:
+        acc.meta["email_password"] = email_pwd
+    if imap_client:
+        acc.meta["last_code"] = email_code
+        acc.meta["last_code_at"] = datetime.now(timezone.utc).isoformat()
     account_mgr.upsert_account(acc)
     print(f"Акаунт {username} збережено. proxy={proxy_name}, UA зчитано.")
 
