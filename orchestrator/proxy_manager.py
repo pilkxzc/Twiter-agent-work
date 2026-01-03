@@ -36,9 +36,13 @@ class ProxyManager:
         return ProxyRecord(name=name_or_url, url=name_or_url)
 
     async def validate(self, proxy: ProxyRecord, timeout: float = 6.0, url: str = "http://httpbin.org/ip") -> Tuple[bool, str]:
-        """Перевірка проксі з поверненням причини помилки."""
+        """Перевірка проксі з поверненням причини помилки.
+
+        Використовує параметр `proxy` (сумісний з більшістю версій httpx), щоб
+        уникнути помилки про невідомий аргумент `proxies`.
+        """
         try:
-            async with httpx.AsyncClient(proxies=proxy.url, timeout=timeout, verify=False) as client:
+            async with httpx.AsyncClient(proxy=proxy.url, timeout=timeout, verify=False) as client:
                 rep = await client.get(url)
                 if rep.status_code == 200:
                     return True, "OK"

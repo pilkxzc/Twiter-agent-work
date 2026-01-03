@@ -245,6 +245,16 @@ def validate_proxies():
             status = "OK" if ok else f"FAIL ({reason})"
             print(f"- {name}: {status}")
         print(f"Успішно: {ok_count} | Помилки: {fail_count}")
+
+        if fail_count > 0:
+            if prompt_bool("Видалити/відключити невдалі проксі?", False):
+                for name, (ok, _) in results.items():
+                    if ok:
+                        continue
+                    path = proxy_mgr.proxies_dir / f"{name}.json"
+                    path.unlink(missing_ok=True)
+                proxy_mgr.load()
+                print("Невдалі проксі видалено")
     asyncio.run(_validate())
 
 
