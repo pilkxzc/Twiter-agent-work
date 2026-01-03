@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Tuple
@@ -13,6 +14,7 @@ from orchestrator import AccountManager, ProxyManager, TaskEngine
 from orchestrator.models import AccountRecord, ProxyRecord, TaskRecord
 from orchestrator.config import TASKS_DIR
 from orchestrator.browser import BrowserView
+from orchestrator.email_client import fetch_latest_code_via_api
 from GOmain.twscrape.imap import imap_login, imap_get_email_code, EmailLoginError, EmailCodeTimeoutError
 
 account_mgr = AccountManager()
@@ -457,27 +459,34 @@ def browser_register_account():
     )
 
     imap_client = None
+    use_api = False
+    email_code = None
+    api_available = bool(os.getenv("EMAIL_API_BASE"))
+    if email_addr and email_pwd and api_available:
+        use_api = prompt_bool("Спробувати отримати код через HTTP API пошти? (рекомендується)", True)
     min_time = datetime.now(timezone.utc)
-    if email_addr and email_pwd:
+    if email_addr and email_pwd and not use_api:
         try:
             imap_client = asyncio.run(imap_login(email_addr, email_pwd))
             print(f"IMAP підключено, слухаємо коди для {email_addr}...")
         except EmailLoginError:
             print("Не вдалося увійти в пошту (перевірте логін/пароль). Продовжуємо без автокоду.")
             imap_client = None
+        except Exception as exc:
+            print(f"Не вдалося підключитись до пошти: {exc}. Продовжуємо без автокоду.")
+            imap_client = None
 
     print("Відкриваємо Chrome. Увійдіть у X/Twitter вручну, потім поверніться і натисніть Enter для збереження куків.")
     with BrowserView(account=acc, proxy=proxy, headless=False, use_undetected=True) as b:
-        b.driver.get("https://x.com/login")
+        b.driver.get("https://x.com")
         if imap_client:
-            print("Коли X попросить код, натисніть Enter — спробуємо зчитати його з пошти.")
+            print("Коли X попросить код, натисніть Enter — спробуємо зчитати його з пошти (IMAP).")
         input("Після входу натисніть Enter, щоб зберегти cookies...")
 
-        email_code = None
         if imap_client:
             try:
                 email_code = asyncio.run(imap_get_email_code(imap_client, email_addr, min_t=min_time))
-                print(f"Код з пошти: {email_code}")
+                print(f"Код з пошти (IMAP): {email_code}")
             except EmailCodeTimeoutError:
                 print("Час очікування коду вичерпано.")
             except Exception as exc:
@@ -486,6 +495,14 @@ def browser_register_account():
                 imap_client.logout()
             except Exception:
                 pass
+
+        if use_api and not email_code:
+            code_api = fetch_latest_code_via_api(email_addr, email_pwd)
+            if code_api:
+                email_code = code_api
+                print(f"Код з HTTP API: {email_code}")
+            else:
+                print("Не вдалося отримати код через HTTP API.")
 
         cookies_str, cookies_map, ua = b.export_auth()
 

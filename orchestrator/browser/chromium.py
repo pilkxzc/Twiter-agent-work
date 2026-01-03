@@ -123,6 +123,17 @@ chrome.webRequest.onAuthRequired.addListener(
                 opts.add_argument(f"--proxy-server={proxy_target}")
             else:
                 opts.add_argument(f"--proxy-server={self.proxy.url}")
+
+        # Stealth: hide automation flags
+        opts.add_experimental_option("excludeSwitches", ["enable-automation"])
+        opts.add_experimental_option("useAutomationExtension", False)
+        opts.add_argument("--disable-blink-features=AutomationControlled")
+        opts.add_argument("--start-maximized")
+        opts.add_argument("--lang=en-US,en")
+        opts.add_argument("--no-first-run")
+        opts.add_argument("--disable-infobars")
+        opts.add_argument("--disable-features=IsolateOrigins,site-per-process")
+        opts.add_experimental_option("prefs", {"intl.accept_languages": "en-US,en"})
         return opts
 
     def __enter__(self):
@@ -136,7 +147,27 @@ chrome.webRequest.onAuthRequired.addListener(
         opts = self._build_options()
         if self.use_undetected:
             return uc.Chrome(options=opts)  # type: ignore[arg-type]
-        return webdriver.Chrome(options=opts)
+        driver = webdriver.Chrome(options=opts)
+        self._apply_stealth(driver)
+        return driver
+
+    def _apply_stealth(self, driver: webdriver.Chrome):
+        try:
+            driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
+                "source": """
+Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
+Object.defineProperty(navigator, 'languages', {get: () => ['en-US','en']});
+Object.defineProperty(navigator, 'platform', {get: () => 'Win32'});
+Object.defineProperty(navigator, 'hardwareConcurrency', {get: () => 8});
+Object.defineProperty(navigator, 'deviceMemory', {get: () => 8});
+const originalQuery = window.navigator.permissions.query;
+window.navigator.permissions.query = (parameters) => parameters.name === 'notifications'
+  ? Promise.resolve({ state: Notification.permission })
+  : originalQuery(parameters);
+"""
+            })
+        except Exception:
+            pass
 
     def view(self, url: str, view_seconds: int = 12, scrolls: int = 2, scroll_pause: float = 2.5):
         if not self.driver:
