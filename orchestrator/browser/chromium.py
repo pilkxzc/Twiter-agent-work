@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import time
+import json
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlparse
 
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
@@ -31,6 +33,67 @@ class BrowserView:
         self.use_undetected = use_undetected and uc is not None
         self.driver: Optional[webdriver.Chrome] = None
 
+        def _build_proxy_extension(self, proxy: ProxyRecord) -> Optional[Path]:
+                """Create a lightweight extension to handle authenticated proxies."""
+                parsed = urlparse(proxy.url)
+                if not parsed.hostname or not parsed.port:
+                        return None
+                if not parsed.username or not parsed.password:
+                        return None  # no auth, let Chrome handle via proxy-server flag
+
+                ext_dir = Path("orchestrator/runtime/proxy_exts") / proxy.name
+                ext_dir.mkdir(parents=True, exist_ok=True)
+
+                manifest = {
+                        "version": "1.0.0",
+                        "manifest_version": 2,
+                        "name": "Proxy Auth Extension",
+                        "permissions": [
+                                "proxy",
+                                "tabs",
+                                "unlimitedStorage",
+                                "storage",
+                                "<all_urls>",
+                                "webRequest",
+                                "webRequestBlocking",
+                        ],
+                        "background": {"scripts": ["background.js"]},
+                        "minimum_chrome_version": "22.0.0",
+                }
+
+                bg = f"""
+var config = {{
+    mode: "fixed_servers",
+    rules: {{
+        singleProxy: {{
+            scheme: "{parsed.scheme or 'http'}",
+            host: "{parsed.hostname}",
+            port: {parsed.port}
+        }},
+        bypassList: ["localhost"]
+    }}
+}};
+
+chrome.proxy.settings.set({{ value: config, scope: "regular" }}, function() {{}});
+
+chrome.webRequest.onAuthRequired.addListener(
+    function(details) {{
+        return {{
+            authCredentials: {{
+                username: "{parsed.username}",
+                password: "{parsed.password}"
+            }}
+        }};
+    }},
+    {{ urls: ["<all_urls>"] }},
+    ["blocking"]
+);
+"""
+
+                (ext_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+                (ext_dir / "background.js").write_text(bg.strip(), encoding="utf-8")
+                return ext_dir
+
     def _build_options(self) -> Options:
         opts = Options()
         if self.headless:
@@ -45,7 +108,12 @@ class BrowserView:
         opts.add_argument(f"--user-data-dir={profile_dir}")
 
         if self.proxy:
-            opts.add_argument(f"--proxy-server={self.proxy.url}")
+            ext_dir = self._build_proxy_extension(self.proxy)
+            if ext_dir:
+                opts.add_argument(f"--load-extension={ext_dir}")
+                opts.add_argument(f"--disable-extensions-except={ext_dir}")
+            else:
+                opts.add_argument(f"--proxy-server={self.proxy.url}")
         return opts
 
     def __enter__(self):
