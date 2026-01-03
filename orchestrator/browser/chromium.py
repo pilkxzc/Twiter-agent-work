@@ -29,9 +29,9 @@ class BrowserView:
     ):
         self.account = account
         self.proxy = proxy
-        self.headless = headless
-        self.use_undetected = use_undetected and uc is not None
-        self.driver: Optional[webdriver.Chrome] = None
+                self.headless = headless
+                self.use_undetected = use_undetected and uc is not None
+                self.driver: Optional[webdriver.Chrome] = None
 
         def _build_proxy_extension(self, proxy: ProxyRecord) -> Optional[Path]:
                 """Create a lightweight extension to handle authenticated proxies."""
