@@ -1,9 +1,10 @@
-"""Simple console menu to drive the dual-mode automation."""
+"""Просте консольне меню для керування dual-mode автоматизацією."""
 
 from __future__ import annotations
 
 import asyncio
 import sys
+import json
 from pathlib import Path
 from typing import Optional
 
@@ -38,19 +39,19 @@ def print_header(title: str):
 def list_accounts():
     account_mgr.load()
     if not account_mgr.accounts:
-        print("No accounts yet (add one first).")
+        print("Немає акаунтів (спочатку додайте).")
         return
     for acc in account_mgr.accounts.values():
-        print(f"- {acc.username} | status={acc.status} | proxy={acc.proxy} | ua={acc.user_agent[:30]}...")
+        print(f"- {acc.username} | статус={acc.status} | проксі={acc.proxy} | UA={acc.user_agent[:30]}...")
 
 
 def add_account():
-    print_header("Add account (JSON-backed)")
-    username = prompt("username")
+    print_header("Додати/оновити акаунт (JSON)")
+    username = prompt("логін")
     cookies = prompt("cookies (auth_token=...; ct0=...)")
     ua = prompt("user-agent", "Mozilla/5.0")
-    proxy = prompt("proxy name or url (optional)", "") or None
-    profile_path = Path(prompt("profile dir (optional)", str(Path("orchestrator/profiles") / username)))
+    proxy = prompt("назва або url проксі (необов'язково)", "") or None
+    profile_path = Path(prompt("папка профілю (необов'язково)", str(Path("orchestrator/profiles") / username)))
 
     rec = AccountRecord(
         username=username,
@@ -67,43 +68,130 @@ def add_account():
 def list_proxies():
     proxy_mgr.load()
     if not proxy_mgr.proxies:
-        print("No proxies configured.")
+        print("Проксі відсутні.")
         return
     for name, proxy in proxy_mgr.proxies.items():
         print(f"- {name}: {proxy.url} ({proxy.kind})")
 
 
 def add_proxy():
-    print_header("Add proxy")
-    name = prompt("proxy name")
-    url = prompt("proxy url (http(s)/socks5)")
+    print_header("Додати/оновити проксі")
+    name = prompt("назва проксі")
+    url = prompt("url проксі (http(s)/socks5)")
     record = ProxyRecord(name=name, url=url)
     path = proxy_mgr.proxies_dir / f"{name}.json"
-    path.write_text(__import__("json").dumps({"name": name, "url": url, "kind": "http"}, indent=2))
+    path.write_text(json.dumps({"name": name, "url": url, "kind": "http"}, indent=2))
     proxy_mgr.load()
-    print(f"Saved proxy {name} -> {url}")
+    print(f"Збережено проксі {name} -> {url}")
+
+
+def import_proxies_bulk():
+    print_header("Масове додавання проксі")
+    hint = "Формат рядків: name url  або просто url (тоді name береться з порядкового номера)"
+    print(hint)
+    file_path = prompt("шлях до txt/json", "proxies.txt")
+    p = Path(file_path)
+    if not p.exists():
+        print("Файл не знайдено")
+        return
+
+    added = 0
+    if p.suffix.lower() == ".json":
+        try:
+            items = json.loads(p.read_text())
+            if isinstance(items, dict):
+                items = [items]
+            for i, item in enumerate(items, start=1):
+                name = item.get("name") or f"proxy-{i}"
+                url = item.get("url")
+                if not url:
+                    continue
+                (proxy_mgr.proxies_dir / f"{name}.json").write_text(
+                    json.dumps({"name": name, "url": url, "kind": item.get("kind", "http")}, indent=2)
+                )
+                added += 1
+        except Exception as exc:
+            print(f"Помилка читання JSON: {exc}")
+            return
+    else:
+        lines = [x.strip() for x in p.read_text().splitlines() if x.strip()]
+        for idx, line in enumerate(lines, start=1):
+            parts = line.split()
+            if len(parts) == 1:
+                name, url = f"proxy-{idx}", parts[0]
+            else:
+                name, url = parts[0], parts[1]
+            (proxy_mgr.proxies_dir / f"{name}.json").write_text(
+                json.dumps({"name": name, "url": url, "kind": "http"}, indent=2)
+            )
+            added += 1
+
+    proxy_mgr.load()
+    print(f"Додано/оновлено проксі: {added}")
+
+
+def edit_proxy():
+    proxy_mgr.load()
+    if not proxy_mgr.proxies:
+        print("Проксі відсутні.")
+        return
+    name = prompt("назва проксі для редагування")
+    if name not in proxy_mgr.proxies:
+        print("Не знайдено.")
+        return
+    current = proxy_mgr.proxies[name]
+    new_url = prompt("новий url", current.url)
+    (proxy_mgr.proxies_dir / f"{name}.json").write_text(
+        json.dumps({"name": name, "url": new_url, "kind": current.kind}, indent=2)
+    )
+    proxy_mgr.load()
+    print(f"Оновлено {name} -> {new_url}")
+
+
+def delete_proxy():
+    proxy_mgr.load()
+    if not proxy_mgr.proxies:
+        print("Проксі відсутні.")
+        return
+    names = prompt("вкажіть назви через кому або * щоб видалити всі", "").strip()
+    if names == "*":
+        for path in proxy_mgr.proxies_dir.glob("*.json"):
+            path.unlink(missing_ok=True)
+        proxy_mgr.load()
+        print("Видалено всі проксі")
+        return
+
+    targets = [x.strip() for x in names.split(",") if x.strip()]
+    removed = 0
+    for t in targets:
+        path = proxy_mgr.proxies_dir / f"{t}.json"
+        if path.exists():
+            path.unlink()
+            removed += 1
+    proxy_mgr.load()
+    print(f"Видалено: {removed}")
 
 
 def list_tasks():
     if not TASKS_DIR.exists():
-        print("No tasks directory yet.")
+        print("Каталог tasks ще не створений.")
         return
     tasks = [TaskRecord.from_file(p) for p in TASKS_DIR.glob("*.json")]
     if not tasks:
-        print("No tasks queued.")
+        print("Черга задач порожня.")
         return
     for t in tasks:
-        print(f"- {t.id}: {t.type} -> {t.target} (account={t.account}, delay={t.delay_seconds}s)")
+        print(f"- {t.id}: {t.type} -> {t.target} (аккаунт={t.account}, затримка={t.delay_seconds}s)")
 
 
 def add_view_task():
-    print_header("Add view task")
-    task_id = prompt("task id", "view-1")
-    target = prompt("tweet url")
-    account = prompt("account username (optional for auto-pick)", "") or None
-    view_seconds = int(prompt("view seconds", "12") or 12)
-    scrolls = int(prompt("scrolls", "2") or 2)
-    scroll_pause = float(prompt("scroll pause seconds", "2.5") or 2.5)
+    print_header("Додати задачу view")
+    task_id = prompt("id задачі", "view-1")
+    target = prompt("url твіта")
+    account = prompt("логін акаунта (необов'язково, якщо auto-pick)", "") or None
+    view_seconds = int(prompt("час перегляду, c", "12") or 12)
+    scrolls = int(prompt("кількість scroll", "2") or 2)
+    scroll_pause = float(prompt("пауза між scroll, c", "2.5") or 2.5)
     payload = {
         "id": task_id,
         "type": "view",
@@ -115,15 +203,15 @@ def add_view_task():
     }
     TASKS_DIR.mkdir(parents=True, exist_ok=True)
     path = TASKS_DIR / f"{task_id}.json"
-    path.write_text(__import__("json").dumps(payload, indent=2))
-    print(f"Saved task {task_id} -> {path}")
+    path.write_text(json.dumps(payload, indent=2))
+    print(f"Збережено задачу {task_id} -> {path}")
 
 
 def sync_accounts_to_core():
     async def _sync():
         await account_mgr.ensure_accounts_ready()
     asyncio.run(_sync())
-    print("Accounts synced into legacy core sqlite (ephemeral).")
+    print("Акаунти синхронізовано в core sqlite (тимчасово).")
 
 
 def validate_proxies():
@@ -136,8 +224,8 @@ def validate_proxies():
 
 
 def run_tasks():
-    headless = prompt_bool("Headless Chrome?", STATE["headless"])
-    max_conc = prompt("Max concurrent", str(STATE["max_concurrent"]))
+    headless = prompt_bool("Запускати Chrome headless?", STATE["headless"])
+    max_conc = prompt("Макс. паралельно", str(STATE["max_concurrent"]))
     try:
         max_conc_int = max(1, int(max_conc))
     except ValueError:
@@ -153,21 +241,24 @@ def run_tasks():
 
 def menu_loop():
     actions = {
-        "1": ("List accounts", list_accounts),
-        "2": ("Add/Update account", add_account),
-        "3": ("Sync accounts -> core", sync_accounts_to_core),
-        "4": ("List proxies", list_proxies),
-        "5": ("Add proxy", add_proxy),
-        "6": ("Validate proxies", validate_proxies),
-        "7": ("List tasks", list_tasks),
-        "8": ("Add view task", add_view_task),
-        "9": ("Run tasks", run_tasks),
-        "c": ("Toggle headless (current: {headless})", lambda: toggle_headless()),
-        "0": ("Exit", lambda: sys.exit(0)),
+        "1": ("Список акаунтів", list_accounts),
+        "2": ("Додати/оновити акаунт", add_account),
+        "3": ("Синхронізувати акаунти -> core", sync_accounts_to_core),
+        "4": ("Список проксі", list_proxies),
+        "5": ("Додати/оновити проксі", add_proxy),
+        "6": ("Масове додавання проксі (txt/json)", import_proxies_bulk),
+        "7": ("Редагувати проксі", edit_proxy),
+        "8": ("Видалити проксі", delete_proxy),
+        "9": ("Перевірити проксі", validate_proxies),
+        "t": ("Список задач", list_tasks),
+        "v": ("Додати задачу view", add_view_task),
+        "r": ("Запустити задачі", run_tasks),
+        "c": ("Перемкнути headless (поточний: {headless})", lambda: toggle_headless()),
+        "0": ("Вихід", lambda: sys.exit(0)),
     }
 
     while True:
-        print_header("Twitter Automation Menu (root)")
+        print_header("Меню автоматизації Twitter (root)")
         print(f" headless={STATE['headless']} | max_concurrent={STATE['max_concurrent']}")
         for k, (label, _) in actions.items():
             label_fmt = label.format(headless=STATE['headless']) if "{headless}" in label else label
@@ -186,7 +277,7 @@ def menu_loop():
 
 def toggle_headless():
     STATE["headless"] = not STATE["headless"]
-    print(f"headless set to {STATE['headless']}")
+    print(f"headless = {STATE['headless']}")
 
 
 if __name__ == "__main__":
